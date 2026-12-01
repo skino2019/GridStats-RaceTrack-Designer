@@ -1,0 +1,139 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>GridStats · Race Track Designer</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link href="https://fonts.googleapis.com/css2?family=Titillium+Web:ital,wght@0,400;0,600;0,700;0,900;1,700;1,900&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="css/styles.css">
+</head>
+<body>
+<header class="topbar">
+  <div class="brand"><span class="flash"></span><b>GRIDSTATS</b><span>Track Designer</span></div>
+  <input id="trackName" class="name" spellcheck="false" title="Circuit name">
+  <div class="group">
+    <button data-act="new" title="Start a blank circuit">New</button>
+    <select id="templateSelect" title="Load a template circuit"><option value="">Templates…</option></select>
+    <button data-act="undo" title="Undo (Ctrl+Z)">↶</button>
+    <button data-act="redo" title="Redo (Ctrl+Y)">↷</button>
+  </div>
+  <div class="group">
+    <label class="lbl">Style</label>
+    <select id="themeSelect">
+      <option value="official">Official map</option>
+      <option value="poster">Poster (dark)</option>
+      <option value="satellite">Satellite</option>
+    </select>
+  </div>
+  <div class="group right">
+    <button data-act="save">Save</button>
+    <label class="btn">Open<input type="file" id="openFile" accept=".json,application/json" hidden></label>
+    <button data-act="exportSvg" class="primary">Export SVG</button>
+    <button data-act="exportPng" class="primary">Export PNG</button>
+  </div>
+</header>
+
+<main>
+  <aside class="panel left">
+    <section>
+      <h3>Tools</h3>
+      <div class="tools">
+        <button class="tool" data-tool="draw" title="Draw (D): click to place corners, click the first point to close the loop">✎ Draw</button>
+        <button class="tool" data-tool="select" title="Select (V): drag points, double-click a straight to add a point">➤ Select</button>
+      </div>
+      <div class="opts">
+        <label><input type="checkbox" id="snapGrid" checked> Grid snap</label>
+        <label><input type="checkbox" id="snapStraight" checked> Straight snap</label>
+        <label title="Or hold Shift"><input type="checkbox" id="snapAngle"> 15° angles</label>
+      </div>
+    </section>
+
+    <section>
+      <h3>Parts <small>drag onto a straight</small></h3>
+      <div id="partsGrid" class="parts"></div>
+      <label class="row">Part size <input type="range" id="partScale" min="0.4" max="2.5" step="0.05" value="1"><output id="partScaleOut">1.0×</output></label>
+    </section>
+
+    <section>
+      <h3>Starter loops <small>drag onto the canvas</small></h3>
+      <div id="startersGrid" class="parts"></div>
+    </section>
+
+    <section>
+      <h3>Reference image <small>trace a real circuit</small></h3>
+      <label class="btn block">Load image…<input type="file" id="refFile" accept="image/*" hidden></label>
+      <div id="refControls" class="hidden">
+        <label class="row">Opacity <input type="range" id="refOpacity" min="0.05" max="1" step="0.05" value="0.5"></label>
+        <label class="row">Scale <input type="range" id="refScale" min="-1" max="2" step="0.01" value="0.3"><output id="refScaleOut"></output></label>
+        <label><input type="checkbox" id="refMove"> Move image (drag)</label>
+        <label><input type="checkbox" id="refVisible" checked> Show image</label>
+        <button id="refClear" class="small">Remove image</button>
+      </div>
+    </section>
+  </aside>
+
+  <div id="stage">
+    <svg id="svg" xmlns="http://www.w3.org/2000/svg">
+      <g id="cam">
+        <g id="refLayer"></g>
+        <g id="world"></g>
+        <g id="overlay"></g>
+      </g>
+    </svg>
+    <div id="hud"></div>
+    <div class="ctas">
+      <button id="closeLoop" class="cta hidden">⟲ Close loop</button>
+      <button id="genScenery" class="cta hidden">🏁 Generate scenery</button>
+    </div>
+    <div class="zoom">
+      <button data-act="zoomIn">+</button>
+      <button data-act="zoomOut">−</button>
+      <button data-act="fit" title="Fit (F)">⤢</button>
+    </div>
+    <div id="toast"></div>
+  </div>
+
+  <aside class="panel right">
+    <section>
+      <h3>Circuit</h3>
+      <div id="stats" class="stats"></div>
+      <div id="sectorTable"></div>
+    </section>
+
+    <section id="selPanel">
+      <h3>Selection</h3>
+      <div id="selBody" class="muted">Nothing selected</div>
+    </section>
+
+    <section>
+      <h3>Track settings</h3>
+      <label class="row">Track width <input type="range" id="trackWidth" min="8" max="24" step="1"><output id="trackWidthOut"></output></label>
+      <label class="row">Default corner radius <input type="range" id="defRadius" min="10" max="300" step="5"><output id="defRadiusOut"></output></label>
+      <label class="row">DRS zones <input type="range" id="drsZones" min="0" max="4" step="1"><output id="drsZonesOut"></output></label>
+      <div class="btnrow">
+        <button data-act="reverse" title="Reverse driving direction">⇄ Reverse direction</button>
+      </div>
+    </section>
+
+    <section>
+      <h3>Scenery</h3>
+      <div class="btnrow">
+        <button id="sceneryToggle">Generate</button>
+        <button data-act="reroll" title="New random layout of trees and stands">🎲 Reroll</button>
+        <button data-act="flipPit" title="Put the pit lane on the other side">Flip pits</button>
+      </div>
+      <h4>Layers</h4>
+      <div id="layers" class="layers"></div>
+    </section>
+
+    <section>
+      <h3>Corners</h3>
+      <div id="cornerList" class="corners muted">Close the loop to number corners</div>
+    </section>
+  </aside>
+</main>
+
+<script type="module" src="js/main.js"></script>
+</body>
+</html>
