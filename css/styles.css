@@ -105,3 +105,4 @@ input[type=checkbox] { accent-color: var(--red); }
 .tag.medium { background: #4a3d10; color: #ffd54f; }
 .tag.fast { background: #123a1c; color: #69f08a; }
 #selBody .row { grid-template-columns: 1fr 120px 52px; }
+.panel label.row select { padding: 3px 6px; }

@@ -34,11 +34,11 @@ export function renderWorld({ geo, an, scen, track, theme, layers }) {
   // ── background halos / terrain (only once the loop is closed and scenery is generated,
   //    so it never hides a reference image while you're tracing)
   if (showScen && geo.closed && T === 'poster') {
-    P(`<path d="${centre}" fill="none" stroke="#1b1b21" stroke-width="${w + 230}" stroke-linejoin="round" stroke-linecap="round"/>`);
-    P(`<path d="${centre}" fill="none" stroke="#24242b" stroke-width="${w + 110}" stroke-linejoin="round" stroke-linecap="round"/>`);
+    P(`<path d="${centre}" fill="none" stroke="#18181e" stroke-width="${w + 120}" stroke-linejoin="round" stroke-linecap="round"/>`);
+    P(`<path d="${centre}" fill="none" stroke="#1e1e25" stroke-width="${w + 60}" stroke-linejoin="round" stroke-linecap="round"/>`);
   }
   if (showScen && geo.closed && T === 'satellite') {
-    P(`<path d="${centre}" fill="none" stroke="#4f7d3f" stroke-width="${w + 160}" stroke-linejoin="round" stroke-linecap="round" opacity=".55"/>`);
+    P(`<path d="${centre}" fill="none" stroke="#4f7d3f" stroke-width="${w + 90}" stroke-linejoin="round" stroke-linecap="round" opacity=".55"/>`);
   }
 
   // ── scenery underlay
@@ -152,7 +152,7 @@ export function renderWorld({ geo, an, scen, track, theme, layers }) {
     for (const c of an.corners) {
       const p = pointAt(geo, c.apexS);
       const so = c.turn > 0 ? -1 : 1;
-      const extra = showScen && T !== 'official' && c._D ? Math.min(c._D * 0.5, U * 4) : 0;
+      const extra = showScen && T !== 'official' && c._D ? Math.min(c._D * 0.6, U * 1.5) : 0;
       const d = baseW + U * 1.3 + extra;
       const x = p.x - p.ty * so * d, y = p.y + p.tx * so * d;
       P(`<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="${U * 0.82}" fill="${ink}" stroke="${T === 'official' ? '#fff' : ink}" stroke-width="${U * 0.12}"/>`);

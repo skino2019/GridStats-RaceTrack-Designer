@@ -24,7 +24,7 @@ let _id = 1;
 const nid = () => _id++;
 const newTrack = () => ({
   name: 'New Circuit', nodes: [], closed: false, width: 14, defaultRadius: DEFAULT_RADIUS,
-  startId: null, startFrac: 0.42, drsZones: 2, scenery: { enabled: false, seed: 1 }, pitFlip: false,
+  startId: null, startFrac: 0.42, drsZones: 2, scenery: { enabled: false, seed: 1, amount: 'normal' }, pitFlip: false, pitId: null,
 });
 
 const state = {
@@ -52,7 +52,13 @@ function undo() { if (!undoStack.length) return; redoStack.push(clone(state.trac
 function redo() { if (!redoStack.length) return; undoStack.push(clone(state.track)); state.track = redoStack.pop(); afterLoad(false); }
 function toast(msg) { const t = $('#toast'); t.textContent = msg; t.classList.add('show'); clearTimeout(toast._t); toast._t = setTimeout(() => t.classList.remove('show'), 2200); }
 function startEdgeIdx() { const i = state.track.nodes.findIndex((n) => n.id === state.track.startId); return i >= 0 ? i : null; }
-function trackForCalc() { return { ...state.track, startEdge: startEdgeIdx() }; }
+function trackForCalc() {
+  const T = state.track;
+  let pitEdge = null;
+  if (T.pitId === 'none') pitEdge = 'none';
+  else if (T.pitId != null) { const i = T.nodes.findIndex((n) => n.id === T.pitId); pitEdge = i >= 0 ? i : null; }
+  return { ...T, startEdge: startEdgeIdx(), pitEdge };
+}
 
 // ── recompute + render ────────────────────────────────────────
 let raf = 0, needWorld = true;
@@ -473,6 +479,8 @@ function updatePanels() {
   $('#defRadius').value = T.defaultRadius; $('#defRadiusOut').textContent = `${T.defaultRadius} m`;
   $('#drsZones').value = T.drsZones; $('#drsZonesOut').textContent = T.drsZones;
   $('#sceneryToggle').textContent = T.scenery.enabled ? 'Remove scenery' : 'Generate';
+  $('#sceneryAmount').value = T.scenery.amount || 'normal';
+  $('#pitsToggle').textContent = T.pitId === 'none' ? 'Add pits' : 'No pits';
   updateSelPanel();
 }
 
@@ -498,11 +506,20 @@ function updateSelPanel() {
   } else if (state.selEdge != null && edges()[state.selEdge]) {
     const e = edges()[state.selEdge];
     const isStart = T.startId != null && T.nodes[state.selEdge].id === T.startId;
+    const pitIdx = trackForCalc().pitEdge;
+    const isPits = scen?.pit && (pitIdx === state.selEdge || (pitIdx == null && isStart));
     const prim = geo?.prims.find((p) => p.type === 'straight' && p.edge === state.selEdge);
     b.classList.remove('muted');
     b.innerHTML = `<div><b>Straight ${state.selEdge + 1}</b> · ${prim ? Math.round(prim.len) : Math.round(dist(e.a, e.b))} m usable</div>
-      <div class="btnrow"><button id="selStart" ${isStart ? 'disabled' : ''}>🏁 ${isStart ? 'Start / finish straight' : 'Make start / finish'}</button><button id="selSplit">＋ Add point</button></div>`;
+      <div class="btnrow"><button id="selStart" ${isStart ? 'disabled' : ''}>🏁 ${isStart ? 'Start / finish straight' : 'Make start / finish'}</button>
+      <button id="selPits" ${isPits ? 'disabled' : ''}>🅿 ${isPits ? 'Pits are here' : 'Put pits here'}</button><button id="selSplit">＋ Add point</button></div>
+      ${prim && prim.len <= 60 ? '<div class="muted" style="font-size:12px">Too short for pits (needs 60 m+)</div>' : ''}`;
     $('#selStart').onclick = () => { checkpoint(); T.startId = T.nodes[state.selEdge].id; invalidate(); };
+    $('#selPits').onclick = () => {
+      checkpoint(); T.pitId = T.nodes[state.selEdge].id;
+      if (!T.scenery.enabled) T.scenery.enabled = true;
+      toast('Pit lane moved – use Flip pits to swap sides'); invalidate();
+    };
     $('#selSplit').onclick = () => insertNodeOnEdge(e, { x: (e.a.x + e.b.x) / 2, y: (e.a.y + e.b.y) / 2 });
   } else { b.classList.add('muted'); b.textContent = 'Click a point or a straight'; }
 }
@@ -545,6 +562,7 @@ function toggleScenery(on) {
 $('#genScenery').onclick = () => { if (state.theme === 'official') { state.theme = 'poster'; $('#themeSelect').value = 'poster'; applyCam(); } toggleScenery(true); };
 $('#sceneryToggle').onclick = () => toggleScenery();
 $('#closeLoop').onclick = closeLoop;
+$('#sceneryAmount').onchange = (e) => { checkpoint(); state.track.scenery.amount = e.target.value; if (!state.track.scenery.enabled) state.track.scenery.enabled = true; invalidate(); };
 
 const layersEl = $('#layers');
 layersEl.innerHTML = LAYERS.map(([k, l]) => `<label><input type="checkbox" data-layer="${k}" ${state.layers[k] ? 'checked' : ''}> ${l}</label>`).join('');
@@ -567,6 +585,7 @@ const actions = {
   },
   reroll() { checkpoint(); state.track.scenery.seed = Math.floor(Math.random() * 1e6); if (!state.track.scenery.enabled) state.track.scenery.enabled = true; invalidate(); },
   flipPit() { checkpoint(); state.track.pitFlip = !state.track.pitFlip; invalidate(); },
+  togglePits() { checkpoint(); state.track.pitId = state.track.pitId === 'none' ? null : 'none'; invalidate(); },
   save() {
     download(`${slug()}.track.json`, new Blob([JSON.stringify({ app: 'gridstats-track-designer', version: 1, track: state.track, theme: state.theme, layers: state.layers }, null, 2)], { type: 'application/json' }));
   },

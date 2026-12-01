@@ -121,8 +121,17 @@
       <div class="btnrow">
         <button id="sceneryToggle">Generate</button>
         <button data-act="reroll" title="New random layout of trees and stands">🎲 Reroll</button>
-        <button data-act="flipPit" title="Put the pit lane on the other side">Flip pits</button>
+        <button data-act="flipPit" title="Put the pit lane on the other side of the straight">Flip pits</button>
+        <button data-act="togglePits" id="pitsToggle">No pits</button>
       </div>
+      <label class="row">Amount
+        <select id="sceneryAmount">
+          <option value="light">Light</option>
+          <option value="normal">Normal</option>
+          <option value="heavy">Heavy</option>
+        </select><span></span>
+      </label>
+      <div class="muted" style="font-size:12px">Pits: click a straight → <b>Put pits here</b></div>
       <h4>Layers</h4>
       <div id="layers" class="layers"></div>
     </section>
