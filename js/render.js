@@ -31,12 +31,13 @@ export function renderWorld({ geo, an, scen, track, theme, layers }) {
   const P = (s) => parts.push(s);
   const showScen = scen && track.scenery?.enabled;
 
-  // ── background halos / terrain
-  if (T === 'poster') {
+  // ── background halos / terrain (only once the loop is closed and scenery is generated,
+  //    so it never hides a reference image while you're tracing)
+  if (showScen && geo.closed && T === 'poster') {
     P(`<path d="${centre}" fill="none" stroke="#1b1b21" stroke-width="${w + 230}" stroke-linejoin="round" stroke-linecap="round"/>`);
     P(`<path d="${centre}" fill="none" stroke="#24242b" stroke-width="${w + 110}" stroke-linejoin="round" stroke-linecap="round"/>`);
   }
-  if (T === 'satellite') {
+  if (showScen && geo.closed && T === 'satellite') {
     P(`<path d="${centre}" fill="none" stroke="#4f7d3f" stroke-width="${w + 160}" stroke-linejoin="round" stroke-linecap="round" opacity=".55"/>`);
   }
 
