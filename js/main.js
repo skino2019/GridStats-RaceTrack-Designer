@@ -153,6 +153,29 @@ function hitNode(p, px = 11) {
   state.track.nodes.forEach((n, i) => { const d = dist(n, p); if (d < bd) { bd = d; best = i; } });
   return best;
 }
+// curve handles: one per corner, sitting on the middle of the arc.
+// Dragging it along the corner's bisector sets the radius.
+function curveHandles() {
+  if (!geo) return [];
+  const out = [];
+  geo.fillets.forEach((f, i) => {
+    if (!f || !f.R || !f.center) return;
+    const P = state.track.nodes[i];
+    if (!P) return;
+    const u = norm(sub(f.center, P));
+    const k = 1 / Math.cos(Math.abs(f.turn) / 2) - 1; // distance(P → arc mid) = R * k
+    if (k < 1e-4) return;
+    const d = f.R * k;
+    out.push({ node: i, P, u, k, M: { x: P.x + u.x * d, y: P.y + u.y * d }, R: f.R });
+  });
+  return out;
+}
+function hitHandle(p, px = 11) {
+  const r = px / state.cam.s;
+  let best = null, bd = r;
+  for (const h of curveHandles()) { const d = dist(h.M, p); if (d < bd) { bd = d; best = h; } }
+  return best;
+}
 function edges() {
   const N = state.track.nodes; const n = N.length;
   const out = [];
@@ -212,6 +235,13 @@ svg.addEventListener('pointerdown', (e) => {
   if (e.button !== 0) return;
   if (state.ref && $('#refMove').checked) { drag = { kind: 'ref', start: p, orig: { x: state.ref.x, y: state.ref.y } }; return; }
 
+  const hh = hitHandle(p);
+  if (hh) {
+    state.sel = hh.node; state.selEdge = null;
+    drag = { kind: 'curve', node: hh.node, P: { x: hh.P.x, y: hh.P.y }, u: hh.u, k: hh.k, moved: false };
+    invalidate(false); updateSelPanel(); return;
+  }
+
   const ni = hitNode(p);
   const T = state.track;
   if (state.tool === 'draw' && !T.closed) {
@@ -243,6 +273,14 @@ svg.addEventListener('pointermove', (e) => {
   if (drag?.kind === 'ref') {
     state.ref.x = drag.orig.x + p.x - drag.start.x; state.ref.y = drag.orig.y + p.y - drag.start.y; renderRef(); return;
   }
+  if (drag?.kind === 'curve') {
+    if (!drag.moved) { checkpoint(); drag.moved = true; }
+    const along = (p.x - drag.P.x) * drag.u.x + (p.y - drag.P.y) * drag.u.y;
+    let R = Math.max(0.5, along) / drag.k;
+    if (state.snapGrid) R = Math.round(R / 5) * 5;
+    setRadius(drag.node, R);
+    return;
+  }
   if (drag?.kind === 'node') {
     if (!drag.moved) { checkpoint(); drag.moved = true; }
     const N = state.track.nodes; const i = drag.i; const n = N.length;
@@ -252,14 +290,24 @@ svg.addEventListener('pointermove', (e) => {
     N[i].x = q.x; N[i].y = q.y;
     invalidate(); return;
   }
-  state.hoverNode = hitNode(p);
-  state.hoverEdge = state.hoverNode == null ? hitEdge(p) : null;
+  const hh = hitHandle(p);
+  state.hoverHandle = hh ? hh.node : null;
+  state.hoverNode = hh ? null : hitNode(p);
+  state.hoverEdge = hh || state.hoverNode != null ? null : hitEdge(p);
+  stage.classList.toggle('over-handle', !!hh);
   invalidate(false);
 });
 
-svg.addEventListener('pointerup', () => { drag = null; stage.classList.remove('panning'); guide = null; invalidate(false); });
+svg.addEventListener('pointerup', () => {
+  const wasCurve = drag?.kind === 'curve';
+  drag = null; stage.classList.remove('panning'); guide = null;
+  if (wasCurve) updateSelPanel();
+  invalidate(false);
+});
 svg.addEventListener('dblclick', (e) => {
   const p = toWorld(e);
+  const hh = hitHandle(p);
+  if (hh) { checkpoint(); setRadius(hh.node, state.track.defaultRadius); updateSelPanel(); toast('Corner reset to default radius'); return; }
   if (hitNode(p) != null) return;
   const he = hitEdge(p, 14);
   if (he) insertNodeOnEdge(he, he.q);
@@ -347,6 +395,18 @@ function renderOverlay() {
       o.push(tag(f.center.x, f.center.y, `R ${Math.round(f.R)} m`, k));
     }
   }
+  // curve handles (diamonds on each corner)
+  for (const h of curveHandles()) {
+    const active = (drag?.kind === 'curve' && drag.node === h.node) || state.hoverHandle === h.node;
+    const sz = (active ? 7.5 : 5.5) * k;
+    o.push(`<line x1="${h.P.x}" y1="${h.P.y}" x2="${h.M.x}" y2="${h.M.y}" stroke="#00d2ff" stroke-width="${1 * k}" opacity="${active ? 0.9 : 0.45}"/>`);
+    o.push(`<rect x="${h.M.x - sz}" y="${h.M.y - sz}" width="${sz * 2}" height="${sz * 2}" transform="rotate(45 ${h.M.x} ${h.M.y})" fill="${active ? '#00d2ff' : '#0b2a33'}" stroke="#00d2ff" stroke-width="${1.6 * k}"/>`);
+    if (active) {
+      const want = state.track.nodes[h.node]?.r ?? state.track.defaultRadius;
+      const limited = want > h.R + 1;
+      o.push(tag(h.M.x + 12 * k, h.M.y + 22 * k, `R ${Math.round(h.R)} m${limited ? ' · max for these straights' : ''}`, k));
+    }
+  }
   // nodes
   N.forEach((n, i) => {
     const sel = i === state.sel, hov = i === state.hoverNode;
@@ -373,8 +433,9 @@ function renderHud() {
     h = T.nodes.length === 0 ? 'Click to place your first corner point – or drag a <b>Starter loop</b> / pick a <b>Template</b>.'
       : T.nodes.length < 3 ? 'Keep clicking to place corner points. Straights stay straight between them.'
       : 'Click the <b style="color:#21c021">green</b> first point (or press <kbd>Enter</kbd>) to close the loop.';
+    if (T.nodes.length >= 3) h += ' Drag a <b style="color:#00d2ff">◆</b> to curve a corner.';
     h += ' &nbsp;<kbd>Shift</kbd> 15° snap · <kbd>Space</kbd>+drag pan';
-  } else h = 'Drag points · <kbd>Alt</kbd>+wheel or <kbd>[</kbd> <kbd>]</kbd> corner radius · double-click a straight to add a point · right-click a point to delete · drag parts onto straights';
+  } else h = 'Drag a <b style="color:#00d2ff">◆</b> to curve a corner out / tighten it (double-click resets) · drag points · double-click a straight to add a point · right-click a point to delete · drag parts onto straights';
   $('#hud').innerHTML = h;
   $('#closeLoop').classList.toggle('hidden', T.closed || T.nodes.length < 3);
   $('#genScenery').classList.toggle('hidden', !T.closed || T.scenery.enabled);
