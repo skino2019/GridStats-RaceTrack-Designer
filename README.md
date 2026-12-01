@@ -14,6 +14,18 @@ No build step, no dependencies. Plain ES modules + SVG.
 
 ## Run it
 
+### With Docker (recommended)
+
+```bash
+cp .env.example .env          # optional: change TRACK_PORT if 8090 is taken
+docker compose up -d
+# open http://localhost:8090
+```
+
+Files are mounted live, so edit and refresh. Stop with `docker compose down`.
+
+### Without Docker
+
 ES modules need to be served over HTTP (not `file://`):
 
 ```bash
