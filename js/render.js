@@ -4,7 +4,7 @@
 //   poster    – dark "circuit collection" poster style
 //   satellite – top-down grass / asphalt / gravel look
 // ─────────────────────────────────────────────────────────────
-import { pathD, rangeSamples, offsetPts, pointAt, bounds } from './geometry.js';
+import { pathD, rangeSamples, offsetPts, pointAt, bounds, SpatialHash } from './geometry.js';
 import { kph, fmtTime } from './analysis.js';
 
 export const SECTOR_COLOURS = ['#e10600', '#2f9ee0', '#f5c400'];
@@ -119,42 +119,77 @@ export function renderWorld({ geo, an, scen, track, theme, layers }) {
     P(sq);
   }
 
-  // ── DRS zones
+  // ── labels: turn numbers, DRS and speed trap call-outs.
+  // Every label is placed with placeLabel(), which never lets it sit on the track
+  // or on another label.
   const outsideSign = geo.area >= 0 ? -1 : 1; // left-normal multiplier that points out of the loop
-  if (layers.drs) {
-    const green = '#21c021';
-    const off = (T === 'official' ? Math.max(w * 1.6, U * 1.3) / 2 : w / 2) + U * 1.3;
-    for (const z of an.drs) {
-      const line = offsetPts(rangeSamples(geo, z.act, z.end), outsideSign * off);
-      P(`<path d="${pathD(line)}" fill="none" stroke="${green}" stroke-width="${U * 0.32}" stroke-dasharray="${U * 0.25} ${U * 0.3}" opacity=".9"/>`);
-      const dp = pointAt(geo, z.det);
-      const lx = dp.x - dp.ty * outsideSign * U * 7, ly = dp.y + dp.tx * outsideSign * U * 7;
-      P(`<line x1="${dp.x.toFixed(1)}" y1="${dp.y.toFixed(1)}" x2="${lx.toFixed(1)}" y2="${ly.toFixed(1)}" stroke="${green}" stroke-width="${U * 0.12}"/>`);
-      P(`<circle cx="${dp.x.toFixed(1)}" cy="${dp.y.toFixed(1)}" r="${U * 0.45}" fill="${green}" stroke="#0b4" stroke-width="${U * 0.1}"/>`);
-      P(labelBox(lx, ly, [`DRS`, `DETECTION`, `ZONE ${z.num}`], U * 0.9, green, '#fff'));
+  const trackHalf = T === 'official' ? Math.max(w * 1.6, U * 1.3) / 2 : w / 2 + 3.5;
+  const hash = new SpatialHash(geo.samples, 40);
+  const placed = [];
+  // pit lane + buildings are obstacles too
+  let obs = null;
+  if (showScen) {
+    if (layers.stands) for (const b of [...scen.garages, ...scen.stands]) {
+      const bb = bounds(b.pts);
+      placed.push({ x: (bb.x0 + bb.x1) / 2, y: (bb.y0 + bb.y1) / 2, w: bb.w, h: bb.h });
+    }
+    if (layers.pit && scen.pit) {
+      const lane = scen.pit.lane, dense = [];
+      for (let i = 0; i < lane.length - 1; i++) {
+        const a = lane[i], b = lane[i + 1], n = Math.max(1, Math.ceil(Math.hypot(b.x - a.x, b.y - a.y) / 3));
+        for (let k = 0; k < n; k++) dense.push({ x: a.x + ((b.x - a.x) * k) / n, y: a.y + ((b.y - a.y) * k) / n, s: 0 });
+      }
+      obs = { hash: new SpatialHash(dense, 40), r: (T === 'official' ? Math.max(5, w * 0.35) : scen.pit.width) / 2 + 2 };
     }
   }
+  const place = (pt, side, bw, bh, d0, leader = false) => placeLabel(pt, side, bw, bh, d0, { hash, placed, trackHalf, gap: U * 0.35, U, leader, L, obs });
 
-  // ── speed trap
-  if (layers.speedTrap && an.trap) {
-    const tp = an.trap;
-    const lx = tp.x + tp.ty * outsideSign * U * 5.5, ly = tp.y - tp.tx * outsideSign * U * 5.5;
-    P(`<line x1="${tp.x.toFixed(1)}" y1="${tp.y.toFixed(1)}" x2="${lx.toFixed(1)}" y2="${ly.toFixed(1)}" stroke="#ff2bd6" stroke-width="${U * 0.12}"/>`);
-    P(`<circle cx="${tp.x.toFixed(1)}" cy="${tp.y.toFixed(1)}" r="${U * 0.42}" fill="#ff2bd6" stroke="#fff" stroke-width="${U * 0.1}"/>`);
-    P(labelBox(lx, ly, ['SPEED', 'TRAP'], U * 0.9, '#ff2bd6', '#fff'));
-  }
-
-  // ── corner numbers
+  // corner numbers first – they sit closest to the track
+  const cornerMarks = [];
   if (layers.corners) {
-    const ink = T === 'official' ? '#15151e' : T === 'poster' ? '#ffffff' : '#111';
-    const txt = T === 'official' ? '#fff' : T === 'poster' ? '#0c0c10' : '#fff';
-    const baseW = T === 'official' ? Math.max(w * 1.6, U * 1.3) / 2 : w / 2;
+    const r = U * 0.82;
     for (const c of an.corners) {
       const p = pointAt(geo, c.apexS);
       const so = c.turn > 0 ? -1 : 1;
       const extra = showScen && T !== 'official' && c._D ? Math.min(c._D * 0.6, U * 1.5) : 0;
-      const d = baseW + U * 1.3 + extra;
-      const x = p.x - p.ty * so * d, y = p.y + p.tx * so * d;
+      const pos = place(p, so, r * 2, r * 2, trackHalf + U * 1.0 + extra);
+      cornerMarks.push({ c, ...pos });
+    }
+  }
+
+  // DRS zones
+  if (layers.drs) {
+    const green = '#21c021';
+    const off = trackHalf + U * 1.3;
+    for (const z of an.drs) {
+      const line = offsetPts(rangeSamples(geo, z.act, z.end), outsideSign * off);
+      P(`<path d="${pathD(line)}" fill="none" stroke="${green}" stroke-width="${U * 0.32}" stroke-dasharray="${U * 0.25} ${U * 0.3}" opacity=".9"/>`);
+      const dp = pointAt(geo, z.det);
+      const lines = ['DRS', 'DETECTION', `ZONE ${z.num}`];
+      const sz = labelSize(lines, U * 0.9);
+      const pos = place(dp, outsideSign, sz.w, sz.h, trackHalf + U * 3, true);
+      P(`<line x1="${dp.x.toFixed(1)}" y1="${dp.y.toFixed(1)}" x2="${pos.x.toFixed(1)}" y2="${pos.y.toFixed(1)}" stroke="${green}" stroke-width="${U * 0.12}"/>`);
+      P(`<circle cx="${dp.x.toFixed(1)}" cy="${dp.y.toFixed(1)}" r="${U * 0.45}" fill="${green}" stroke="#0b4" stroke-width="${U * 0.1}"/>`);
+      P(labelBox(pos.x, pos.y, lines, U * 0.9, green, '#fff'));
+    }
+  }
+
+  // speed trap
+  if (layers.speedTrap && an.trap) {
+    const tp = an.trap;
+    const lines = ['SPEED', 'TRAP'];
+    const sz = labelSize(lines, U * 0.9);
+    const pos = place(tp, -outsideSign, sz.w, sz.h, trackHalf + U * 2.5, true);
+    P(`<line x1="${tp.x.toFixed(1)}" y1="${tp.y.toFixed(1)}" x2="${pos.x.toFixed(1)}" y2="${pos.y.toFixed(1)}" stroke="#ff2bd6" stroke-width="${U * 0.12}"/>`);
+    P(`<circle cx="${tp.x.toFixed(1)}" cy="${tp.y.toFixed(1)}" r="${U * 0.42}" fill="#ff2bd6" stroke="#fff" stroke-width="${U * 0.1}"/>`);
+    P(labelBox(pos.x, pos.y, lines, U * 0.9, '#ff2bd6', '#fff'));
+  }
+
+  // draw turn numbers (on top)
+  if (layers.corners) {
+    const ink = T === 'official' ? '#15151e' : T === 'poster' ? '#ffffff' : '#111';
+    const txt = T === 'official' ? '#fff' : T === 'poster' ? '#0c0c10' : '#fff';
+    for (const { c, x, y } of cornerMarks) {
       P(`<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="${U * 0.82}" fill="${ink}" stroke="${T === 'official' ? '#fff' : ink}" stroke-width="${U * 0.12}"/>`);
       P(`<text x="${x.toFixed(1)}" y="${(y + U * 0.33).toFixed(1)}" font-family="${FONT}" font-weight="700" font-size="${U * 0.92}" fill="${txt}" text-anchor="middle">${pad2(c.num)}</text>`);
     }
@@ -162,10 +197,61 @@ export function renderWorld({ geo, an, scen, track, theme, layers }) {
   return parts.join('');
 }
 
+function labelSize(lines, size) {
+  return { w: Math.max(...lines.map((l) => l.length)) * size * 0.62 + size * 0.9, h: lines.length * size * 1.05 + size * 0.5 };
+}
+
+/**
+ * Find a spot for a w×h label near track point `pt`.
+ * Tries the preferred side first at increasing distances, sliding along the track,
+ * then the other side. A spot is accepted only if the whole box is clear of the
+ * track surface and doesn't overlap a label already placed.
+ */
+function placeLabel(pt, side, w, h, d0, { hash, placed, trackHalf, gap, U, leader, L, obs }) {
+  const nx = -pt.ty, ny = pt.tx;
+  const halfDiag = Math.hypot(w, h) / 2;
+  const fits = (cx, cy) => {
+    // sample a 4×3 grid over the box (corners, edges, middle)
+    for (let i = 0; i <= 3; i++) for (let j = 0; j <= 2; j++) {
+      const x = cx - w / 2 + (w * i) / 3, y = cy - h / 2 + (h * j) / 2;
+      if (hash.nearest(x, y, trackHalf + gap + 40) < trackHalf + gap) return false;
+      if (obs && obs.hash.nearest(x, y, obs.r + gap + 40) < obs.r + gap) return false;
+    }
+    if (placed.some((b) => Math.abs(b.x - cx) < (b.w + w) / 2 + gap && Math.abs(b.y - cy) < (b.h + h) / 2 + gap)) return false;
+    if (leader) {
+      // the pointer line from the track point to the label must not cross another part of the track
+      const len = Math.hypot(cx - pt.x, cy - pt.y);
+      // how steeply the line leaves the track: start checking once it has cleared our own edge
+      const sinA = Math.abs((cx - pt.x) * nx + (cy - pt.y) * ny) / len;
+      for (let t = (trackHalf + gap) / Math.max(sinA, 0.25); t < len; t += Math.max(2, trackHalf * 0.5)) {
+        const x = pt.x + ((cx - pt.x) * t) / len, y = pt.y + ((cy - pt.y) * t) / len;
+        if (hash.nearest(x, y, trackHalf + 40, pt.s, trackHalf * 2, L) < trackHalf) return false;
+      }
+    }
+    return true;
+  };
+  let best = null, bestScore = -Infinity;
+  // directions around the point, preferred side first (straight out, then fanning round)
+  const base = Math.atan2(ny * side, nx * side);
+  const dirs = [0];
+  for (let k = 1; k <= 12; k++) dirs.push(k * 15, -k * 15);
+  for (let ring = 0; ring < 16; ring++) {
+    const d = d0 + halfDiag * 0.6 + ring * U * 0.8;
+    for (const deg of dirs) {
+      const ang = base + (deg * Math.PI) / 180;
+      const cx = pt.x + Math.cos(ang) * d, cy = pt.y + Math.sin(ang) * d;
+      if (fits(cx, cy)) { const r = { x: cx, y: cy, w, h }; placed.push(r); return r; }
+      const score = hash.nearest(cx, cy, 200) - ring * 0.2;
+      if (score > bestScore) { bestScore = score; best = { x: cx, y: cy, w, h }; }
+    }
+  }
+  placed.push(best);
+  return best;
+}
+
 function labelBox(x, y, lines, size, bg, fg) {
   const lh = size * 1.05;
-  const wdt = Math.max(...lines.map((l) => l.length)) * size * 0.62 + size * 0.9;
-  const hgt = lines.length * lh + size * 0.5;
+  const { w: wdt, h: hgt } = labelSize(lines, size);
   let s = `<rect x="${(x - wdt / 2).toFixed(1)}" y="${(y - hgt / 2).toFixed(1)}" width="${wdt.toFixed(1)}" height="${hgt.toFixed(1)}" rx="${size * 0.2}" fill="${bg}" stroke="#fff" stroke-width="${size * 0.12}"/>`;
   lines.forEach((l, i) => {
     s += `<text x="${x.toFixed(1)}" y="${(y - hgt / 2 + size * 0.25 + lh * (i + 0.82)).toFixed(1)}" font-family="${FONT}" font-weight="800" font-size="${size}" fill="${fg}" text-anchor="middle">${esc(l)}</text>`;
