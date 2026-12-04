@@ -1,0 +1,11 @@
+# Serves the track designer as static files with nginx.
+# Change the port in .env (TRACK_PORT) if 8090 clashes with your other containers.
+services:
+  trackdesigner:
+    image: nginx:alpine
+    container_name: gridstats-trackdesigner
+    ports:
+      - "${TRACK_PORT:-8090}:80"
+    volumes:
+      - ./:/usr/share/nginx/html:ro   # live-mounted: edit files, refresh the browser
+    restart: unless-stopped
